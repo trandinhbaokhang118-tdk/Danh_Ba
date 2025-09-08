@@ -1,0 +1,29 @@
+{
+	"version": "2.0.0",
+	"tasks": [
+		{
+			"label": "Flutter run (auto-accept)",
+			"type": "shell",
+			"command": "flutter run -d chrome --web-renderer html --release --verbose --no-android-gradle-daemon",
+			"args": [],
+			"isBackground": false,
+			"problemMatcher": [
+				"$dart-json"
+			],
+			"group": "build"
+		},
+		{
+			"label": "Flutter run (web chrome)",
+			"type": "shell",
+			"command": "flutter",
+			"args": [
+				"run",
+				"-d",
+				"chrome",
+				"--release"
+			],
+			"isBackground": false,
+			"group": "build"
+		}
+	]
+}

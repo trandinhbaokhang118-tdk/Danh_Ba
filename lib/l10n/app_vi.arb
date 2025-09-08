@@ -1,0 +1,14 @@
+{
+  "appTitle": "Danh Bạ",
+  "listTitle": "Danh sách",
+  "addContact": "Thêm",
+  "addNewContact": "Thêm liên hệ mới",
+  "name": "Tên",
+  "phone": "Số điện thoại",
+  "searchHint": "Tìm kiếm liên hệ...",
+  "noContacts": "Chưa có liên hệ",
+  "confirmDeleteTitle": "Xác nhận xoá",
+  "confirmDeleteMessage": "Bạn có chắc chắn muốn xoá liên hệ này không?",
+  "cancel": "Huỷ",
+  "delete": "Xoá"
+}

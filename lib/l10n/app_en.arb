@@ -1,0 +1,14 @@
+{
+  "appTitle": "Contacts",
+  "listTitle": "Lists",
+  "addContact": "Add",
+  "addNewContact": "Add new contact",
+  "name": "Name",
+  "phone": "Phone",
+  "searchHint": "Search contacts...",
+  "noContacts": "No contacts",
+  "confirmDeleteTitle": "Confirm delete",
+  "confirmDeleteMessage": "Are you sure you want to delete this contact?",
+  "cancel": "Cancel",
+  "delete": "Delete"
+}

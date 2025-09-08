@@ -1,0 +1,55 @@
+{
+  "project_info": {
+    "project_number": "553648963381",
+    "firebase_url": "https://appdanhba-default-rtdb.asia-southeast1.firebasedatabase.app",
+    "project_id": "appdanhba",
+    "storage_bucket": "appdanhba.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:553648963381:android:00d1d5e5300a7431c3167c",
+        "android_client_info": {
+          "package_name": "com.example.danhba"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "553648963381-38ql87198bol58v24hk1ffvuq2ueu265.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.example.danhba",
+            "certificate_hash": "46d2d6d7b2f5eecc10899d5292f05eccca152e61"
+          }
+        },
+        {
+          "client_id": "553648963381-6ff1f0gcd1fqepm3b3kkcfl1kt72v7g7.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCvtJMo5O--67L70z51-PD6gtVvi8ZLtZA"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "553648963381-6ff1f0gcd1fqepm3b3kkcfl1kt72v7g7.apps.googleusercontent.com",
+              "client_type": 3
+            },
+            {
+              "client_id": "553648963381-jtrb9kkin67esahcbot6gbbubu4asgu0.apps.googleusercontent.com",
+              "client_type": 2,
+              "ios_info": {
+                "bundle_id": "com.example.danhba"
+              }
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

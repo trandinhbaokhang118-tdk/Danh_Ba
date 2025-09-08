@@ -1,0 +1,6 @@
+{
+    "java.configuration.updateBuildConfiguration": "interactive",
+    "dart.flutterHotReloadOnSave": "allIfDirty",
+    "dart.hotReloadOnSave": "allIfDirty",
+    "cmake.sourceDirectory": "C:/Users/DELL/StudioProjects/danhba/linux/runner"
+}
