@@ -2,7 +2,7 @@
     id("com.android.application")
     id("kotlin-android")
     id("dev.flutter.flutter-gradle-plugin") // Flutter Plugin
-    id("com.google.gms.google-services") // Google Services Plugin
+    // Firebase Google Services plugin removed
 }
 
 android {
@@ -10,12 +10,14 @@ android {
     compileSdk = 35 // Äáº·t giÃ¡ trá»‹ compileSdkVersion (vÃ­ dá»¥: 35)
 
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_11
-        targetCompatibility = JavaVersion.VERSION_11
+    // Upgrade Java source & target compatibility to Java 21 (LTS)
+    sourceCompatibility = JavaVersion.VERSION_21
+    targetCompatibility = JavaVersion.VERSION_21
     }
 
     kotlinOptions {
-        jvmTarget = JavaVersion.VERSION_11.toString()
+    // Set Kotlin JVM target to 21 (requires Kotlin 2.0+)
+    jvmTarget = "21"
     }
 
     defaultConfig {
@@ -37,7 +39,6 @@ android {
 }
 
 dependencies {
-    implementation("com.google.firebase:firebase-analytics-ktx:21.3.0") // Firebase Analytics SDK
 }
 
 flutter {

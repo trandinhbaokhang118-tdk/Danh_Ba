@@ -1,21 +1,22 @@
-import 'package:firebase_core/firebase_core.dart'; // thêm thư viện firebase_core
-import 'package:firebase_auth/firebase_auth.dart';
-import 'firebase_options.dart';
-import 'Screen/auth_page.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'supabase_config.dart';
 import 'package:danhba/Screen/gan_day.dart';
 import 'package:flutter/material.dart';
 import 'package:danhba/l10n/app_localizations.dart';
-// removed platform gating; Firebase initializes with DefaultFirebaseOptions
+// Firebase initialization removed
 import 'Screen/muc_ua_thich.dart';
 import 'Screen/danh_ba.dart';
 import 'Screen/ban_phim.dart';
 import 'bottom.dart';
 import 'theme_controller.dart';
+import 'Screen/auth_page.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // Khởi tạo Firebase cho tất cả nền tảng với cấu hình từ firebase_options.dart
-  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  await Supabase.initialize(
+    url: SupabaseConfig.supabaseUrl,
+    anonKey: SupabaseConfig.supabaseAnonKey,
+  );
   runApp(const MyApp());
 }
 
@@ -28,30 +29,116 @@ class MyApp extends StatelessWidget {
       animation: ThemeController.instance,
       builder: (context, _) {
         final isDark = ThemeController.instance.isDark;
-        final lightTheme = ThemeData(
+        final seed = const Color(0xFF2563EB); // Tailwind-ish blue
+        final lightScheme = ColorScheme.fromSeed(
+          seedColor: seed,
           brightness: Brightness.light,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.blue,
-            brightness: Brightness.light,
+        );
+        final darkScheme = ColorScheme.fromSeed(
+          seedColor: seed,
+          brightness: Brightness.dark,
+        );
+
+        final textTheme =
+            Typography.material2021(platform: TargetPlatform.android).black
+                .apply(fontSizeFactor: 1.0, fontFamily: null)
+                .copyWith(
+                  titleLarge: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  titleMedium: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  bodyLarge: const TextStyle(fontSize: 16),
+                  bodyMedium: const TextStyle(fontSize: 14),
+                  labelLarge: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                );
+        final darkTextTheme =
+            Typography.material2021(platform: TargetPlatform.android).white
+                .apply(fontSizeFactor: 1.0, fontFamily: null)
+                .copyWith(
+                  titleLarge: const TextStyle(
+                    fontSize: 20,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  titleMedium: const TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w600,
+                  ),
+                  bodyLarge: const TextStyle(fontSize: 16),
+                  bodyMedium: const TextStyle(fontSize: 14),
+                  labelLarge: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w600,
+                  ),
+                );
+
+        final lightTheme = ThemeData(
+          useMaterial3: true,
+          colorScheme: lightScheme,
+          brightness: Brightness.light,
+          scaffoldBackgroundColor: lightScheme.background,
+          appBarTheme: AppBarTheme(
+            backgroundColor: lightScheme.background,
+            foregroundColor: lightScheme.onBackground,
+            elevation: 0,
+            centerTitle: false,
           ),
-          scaffoldBackgroundColor: Colors.white,
-          appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.white,
-            foregroundColor: Colors.black,
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: lightScheme.surfaceVariant,
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lightScheme.outlineVariant),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lightScheme.outlineVariant),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: lightScheme.primary, width: 1.4),
+            ),
           ),
-          inputDecorationTheme: const InputDecorationTheme(),
+          textTheme: textTheme,
+          splashFactory: InkSparkle.splashFactory,
+          visualDensity: VisualDensity.standard,
         );
         final darkTheme = ThemeData(
+          useMaterial3: true,
+          colorScheme: darkScheme,
           brightness: Brightness.dark,
-          colorScheme: ColorScheme.fromSeed(
-            seedColor: Colors.blue,
-            brightness: Brightness.dark,
+          scaffoldBackgroundColor: darkScheme.background,
+          appBarTheme: AppBarTheme(
+            backgroundColor: darkScheme.background,
+            foregroundColor: darkScheme.onBackground,
+            elevation: 0,
+            centerTitle: false,
           ),
-          scaffoldBackgroundColor: Colors.black87,
-          appBarTheme: const AppBarTheme(
-            backgroundColor: Colors.black87,
-            foregroundColor: Colors.white,
+          inputDecorationTheme: InputDecorationTheme(
+            filled: true,
+            fillColor: darkScheme.surfaceVariant.withOpacity(0.35),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: darkScheme.outlineVariant),
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: darkScheme.outlineVariant),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide(color: darkScheme.primary, width: 1.4),
+            ),
           ),
+          textTheme: darkTextTheme,
+          splashFactory: InkSparkle.splashFactory,
+          visualDensity: VisualDensity.standard,
         );
         return MaterialApp(
           title: 'Danh Bạ',
@@ -61,24 +148,40 @@ class MyApp extends StatelessWidget {
           localizationsDelegates: AppLocalizations.localizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           locale: const Locale('vi'), // Cố định tiếng Việt
-          home: StreamBuilder<User?>(
-            stream: FirebaseAuth.instance.authStateChanges(),
-            builder: (context, snapshot) {
-              if (snapshot.connectionState == ConnectionState.waiting) {
-                return const Scaffold(
-                  backgroundColor: Colors.black87,
-                  body: Center(child: CircularProgressIndicator()),
-                );
-              }
-              if (snapshot.data == null) {
-                return const AuthPage();
-              }
-              return const TrangChu(title: 'Trang chủ');
-            },
-          ),
+          routes: {'/home': (_) => const TrangChu(title: 'Trang chủ')},
+          home: const AuthGate(),
         );
       },
     );
+  }
+}
+
+class AuthGate extends StatefulWidget {
+  const AuthGate({super.key});
+
+  @override
+  State<AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<AuthGate> {
+  Session? _session;
+
+  @override
+  void initState() {
+    super.initState();
+    final auth = Supabase.instance.client.auth;
+    _session = auth.currentSession;
+    auth.onAuthStateChange.listen((AuthState data) {
+      setState(() {
+        _session = data.session;
+      });
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_session == null) return const AuthPage();
+    return const TrangChu(title: 'Trang chủ');
   }
 }
 

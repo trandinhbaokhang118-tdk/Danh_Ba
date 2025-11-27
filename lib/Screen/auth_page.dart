@@ -1,10 +1,9 @@
-import 'package:flutter/material.dart';
+﻿import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
-import 'package:firebase_auth/firebase_auth.dart';
-import '../Services/auth_service.dart';
-import '../Reuse/validators.dart';
-import '../Models/app_user.dart';
 import '../theme_controller.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+
+// AuthPage: Màn hình đăng nhập Supabase - gọn gàng, vừa đủ không scroll
 
 class AuthPage extends StatefulWidget {
   const AuthPage({super.key});
@@ -14,439 +13,831 @@ class AuthPage extends StatefulWidget {
 }
 
 class _AuthPageState extends State<AuthPage> {
-  final _auth = AuthService();
   final _formKey = GlobalKey<FormState>();
-  final _emailCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  bool _isLogin = true;
+  final _email = TextEditingController();
+  final _password = TextEditingController();
+  final _fullName = TextEditingController();
+  final _phone = TextEditingController();
+  final _otp = TextEditingController();
+  bool _login = true;
   bool _busy = false;
-  AppUser? _appUser;
+  bool _showPassword = false;
   String? _error;
-  String? _phoneVerId;
-  ConfirmationResult? _webConfirmation; // for web phone auth
+  int _passwordScore = 0;
 
-  String _viAuthError(FirebaseAuthException e) {
-    switch (e.code) {
-      case 'invalid-email':
-        return 'Email không hợp lệ';
-      case 'user-not-found':
-        return 'Không tìm thấy tài khoản';
-      case 'wrong-password':
-        return 'Mật khẩu không đúng';
-      case 'email-already-in-use':
-        return 'Email đã được sử dụng';
-      case 'weak-password':
-        return 'Mật khẩu quá yếu';
-      case 'too-many-requests':
-        return 'Quá nhiều yêu cầu. Vui lòng thử lại sau';
-      case 'user-disabled':
-        return 'Tài khoản đã bị vô hiệu hoá';
-      case 'operation-not-allowed':
-        return 'Phương thức đăng nhập chưa được bật';
-      case 'invalid-credential':
-        return 'Thông tin đăng nhập không hợp lệ';
-      case 'network-request-failed':
-        return 'Lỗi mạng. Kiểm tra kết nối Internet';
-      case 'popup-blocked':
-        return 'Trình duyệt đã chặn cửa sổ đăng nhập';
-      case 'popup-closed-by-user':
-        return 'Bạn đã đóng cửa sổ đăng nhập';
-      case 'account-exists-with-different-credential':
-        return 'Email đã liên kết với phương thức đăng nhập khác';
-      case 'credential-already-in-use':
-        return 'Thông tin đăng nhập đã được sử dụng';
-      case 'invalid-verification-code':
-        return 'Mã xác minh không hợp lệ';
-      case 'invalid-verification-id':
-        return 'Phiên xác minh không hợp lệ';
-      case 'session-expired':
-        return 'Phiên xác minh đã hết hạn';
-      case 'captcha-check-failed':
-        return 'Xác minh bảo mật thất bại';
-      case 'quota-exceeded':
-        return 'Đã vượt hạn mức SMS, thử lại sau';
-      case 'missing-phone-number':
-        return 'Thiếu số điện thoại';
+  String _authMethod = 'email';
+  bool _otpSent = false;
+
+  void _evaluatePassword(String value) {
+    int score = 0;
+    if (value.length >= 6) score++;
+    if (value.length >= 10) score++;
+    if (RegExp(r'[A-Z]').hasMatch(value)) score++;
+    if (RegExp(r'[0-9]|[^A-Za-z0-9]').hasMatch(value)) score++;
+    setState(() => _passwordScore = score);
+  }
+
+  Color _passwordColor() {
+    switch (_passwordScore) {
+      case 0:
+        return Colors.redAccent;
+      case 1:
+        return Colors.orangeAccent;
+      case 2:
+        return Colors.amber;
+      case 3:
+        return Colors.lightGreen;
       default:
-        return e.message ?? 'Đăng nhập thất bại';
+        return Colors.green;
     }
   }
 
-  String _viGenericError(Object e) {
-    final s = e.toString();
-    if (s.contains('Popup closed by user'))
-      return 'Bạn đã đóng cửa sổ đăng nhập';
-    if (s.contains('blocked')) return 'Trình duyệt đã chặn cửa sổ đăng nhập';
-    if (s.contains('network')) return 'Lỗi mạng. Kiểm tra kết nối Internet';
-    return 'Đã xảy ra lỗi: $s';
-  }
-
-  @override
-  void initState() {
-    super.initState();
-    _auth.authStateChanges.listen((user) async {
-      if (user != null) {
-        final meta = await _auth.getAppUser(user.uid);
-        if (!mounted) return;
-        setState(() => _appUser = meta);
-      } else {
-        if (!mounted) return;
-        setState(() => _appUser = null);
-      }
-    });
+  String _passwordLabel() {
+    switch (_passwordScore) {
+      case 0:
+        return 'Yếu';
+      case 1:
+        return 'Trung bình';
+      case 2:
+        return 'Khá';
+      case 3:
+        return 'Mạnh';
+      default:
+        return 'Rất mạnh';
+    }
   }
 
   @override
   void dispose() {
-    _emailCtrl.dispose();
-    _passwordCtrl.dispose();
+    _email.dispose();
+    _password.dispose();
+    _fullName.dispose();
+    _phone.dispose();
+    _otp.dispose();
     super.dispose();
   }
 
+  bool _isValidEmail(String v) {
+    return RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+').hasMatch(v);
+  }
+
   Future<void> _submit() async {
+    final supabase = Supabase.instance.client;
     if (!_formKey.currentState!.validate()) return;
     setState(() {
-      _error = null;
       _busy = true;
-      _appUser = null;
+      _error = null;
     });
     try {
-      if (_isLogin) {
-        await _auth.signIn(_emailCtrl.text.trim(), _passwordCtrl.text.trim());
-      } else {
-        await _auth.signUp(_emailCtrl.text.trim(), _passwordCtrl.text.trim());
+      if (_authMethod == 'phone') {
+        await _handlePhoneAuth();
+        return;
       }
-    } on FirebaseAuthException catch (e) {
-      setState(() => _error = _viAuthError(e));
-    } catch (e) {
-      setState(() => _error = _viGenericError(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
 
-  Future<void> _signInWithGoogle() async {
-    setState(() {
-      _error = null;
-      _busy = true;
-      _appUser = null;
-    });
-    try {
-      await _auth.signInWithGoogle();
-    } on FirebaseAuthException catch (e) {
-      setState(() => _error = _viAuthError(e));
-    } catch (e) {
-      setState(() => _error = _viGenericError(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _startPhoneSignIn() async {
-    final navigator = Navigator.of(context);
-    final phoneCtrl = TextEditingController();
-    final smsCtrl = TextEditingController();
-    if (!mounted) return;
-    await showDialog(
-      context: context,
-      builder: (ctx) {
-        return StatefulBuilder(
-          builder: (ctx, setLocalState) {
-            bool localBusy = false;
-            Future<void> runBusy(Future<void> Function() fn) async {
-              setLocalState(() => localBusy = true);
-              try {
-                await fn();
-              } finally {
-                setLocalState(() => localBusy = false);
-              }
-            }
-
-            return AlertDialog(
-              title: const Text('Đăng nhập bằng SĐT'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: phoneCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Số điện thoại',
-                    ),
-                    keyboardType: TextInputType.phone,
-                  ),
-                  if (_phoneVerId != null || _webConfirmation != null)
-                    TextField(
-                      controller: smsCtrl,
-                      decoration: const InputDecoration(labelText: 'Mã SMS'),
-                    ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: localBusy ? null : () => Navigator.pop(ctx),
-                  child: const Text('Đóng'),
-                ),
-                if (_phoneVerId == null && _webConfirmation == null)
-                  ElevatedButton(
-                    onPressed: localBusy
-                        ? null
-                        : () async {
-                            setState(() => _error = null);
-                            final raw = phoneCtrl.text.trim();
-                            String e164;
-                            try {
-                              e164 = ViValidators.toE164Vi(raw);
-                            } on FormatException catch (e) {
-                              setState(() => _error = e.message);
-                              return;
-                            }
-                            await runBusy(() async {
-                              try {
-                                if (kIsWeb) {
-                                  final conf = await _auth.webSignInWithPhone(
-                                    e164,
-                                  );
-                                  if (!mounted) return;
-                                  setState(() => _webConfirmation = conf);
-                                } else {
-                                  await _auth.verifyPhone(
-                                    phoneNumber: e164,
-                                    onVerified: (cred) async {
-                                      await _auth.signInWithSmsCredential(cred);
-                                      if (mounted) {
-                                        setState(() {
-                                          _phoneVerId = null;
-                                          _webConfirmation = null;
-                                        });
-                                        navigator.pop();
-                                      }
-                                    },
-                                    onFailed: (e) {
-                                      if (mounted) {
-                                        setState(
-                                          () => _error = _viAuthError(e),
-                                        );
-                                      }
-                                    },
-                                    onCodeSent: (verId, _) {
-                                      if (mounted) {
-                                        setState(() => _phoneVerId = verId);
-                                      }
-                                    },
-                                    onAutoRetrievalTimeout: (verId) {
-                                      if (mounted) {
-                                        setState(() => _phoneVerId = verId);
-                                      }
-                                    },
-                                  );
-                                }
-                              } on FirebaseAuthException catch (e) {
-                                if (mounted)
-                                  setState(() => _error = _viAuthError(e));
-                              } catch (e) {
-                                if (mounted)
-                                  setState(() => _error = _viGenericError(e));
-                              }
-                            });
-                          },
-                    child: localBusy
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Gửi mã'),
-                  )
-                else
-                  ElevatedButton(
-                    onPressed: localBusy
-                        ? null
-                        : () async {
-                            final code = smsCtrl.text.trim();
-                            if (code.length < 4) {
-                              setState(() => _error = 'Mã SMS không hợp lệ');
-                              return;
-                            }
-                            await runBusy(() async {
-                              try {
-                                if (kIsWeb && _webConfirmation != null) {
-                                  await _auth.webConfirmWithSms(
-                                    _webConfirmation!,
-                                    code,
-                                  );
-                                } else if (_phoneVerId != null) {
-                                  await _auth.signInWithSmsCode(
-                                    verificationId: _phoneVerId!,
-                                    smsCode: code,
-                                  );
-                                }
-                                if (mounted) {
-                                  setState(() {
-                                    _phoneVerId = null;
-                                    _webConfirmation = null;
-                                  });
-                                  navigator.pop();
-                                }
-                              } catch (e) {
-                                setState(() => _viGenericError(e));
-                              }
-                            });
-                          },
-                    child: localBusy
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Xác nhận mã'),
-                  ),
-              ],
-            );
-          },
+      if (_login) {
+        await supabase.auth.signInWithPassword(
+          email: _email.text.trim(),
+          password: _password.text.trim(),
         );
-      },
-    );
+      } else {
+        await supabase.auth.signUp(
+          email: _email.text.trim(),
+          password: _password.text.trim(),
+          data: {'full_name': _fullName.text.trim()},
+          emailRedirectTo: kIsWeb
+              ? Uri.base.replace(path: '/').toString()
+              : null,
+        );
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Đăng ký thành công. Kiểm tra email nếu cần xác thực.',
+              ),
+            ),
+          );
+        }
+      }
+    } on AuthException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = 'Lỗi: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _handlePhoneAuth() async {
+    final supabase = Supabase.instance.client;
+
+    if (!_otpSent) {
+      String phoneNumber = _phone.text.trim();
+      if (phoneNumber.startsWith('0')) {
+        phoneNumber = '+84${phoneNumber.substring(1)}';
+      } else if (!phoneNumber.startsWith('+')) {
+        phoneNumber = '+84$phoneNumber';
+      }
+
+      await supabase.auth.signInWithOtp(phone: phoneNumber);
+
+      setState(() {
+        _otpSent = true;
+        _busy = false;
+      });
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Mã OTP đã gửi đến $phoneNumber'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } else {
+      String phoneNumber = _phone.text.trim();
+      if (phoneNumber.startsWith('0')) {
+        phoneNumber = '+84${phoneNumber.substring(1)}';
+      } else if (!phoneNumber.startsWith('+')) {
+        phoneNumber = '+84$phoneNumber';
+      }
+
+      await supabase.auth.verifyOTP(
+        type: OtpType.sms,
+        phone: phoneNumber,
+        token: _otp.text.trim(),
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Đăng nhập thành công!'),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _forgotPassword() async {
+    final email = _email.text.trim();
+    if (!_isValidEmail(email)) {
+      setState(() => _error = 'Nhập email hợp lệ để khôi phục mật khẩu');
+      return;
+    }
+    try {
+      setState(() {
+        _busy = true;
+        _error = null;
+      });
+      await Supabase.instance.client.auth.resetPasswordForEmail(
+        email,
+        redirectTo: kIsWeb ? Uri.base.toString() : null,
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Email đặt lại mật khẩu đã gửi.')),
+        );
+      }
+    } on AuthException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = 'Lỗi: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final isDark = ThemeController.instance.isDark;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Đăng nhập'),
-        actions: [
-          IconButton(
-            tooltip: isDark ? 'Chế độ sáng' : 'Chế độ tối',
-            icon: Icon(isDark ? Icons.wb_sunny : Icons.nightlight_round),
-            onPressed: () => setState(() {
-              ThemeController.instance.toggle();
-            }),
-          ),
-        ],
-      ),
-      body: Padding(
-        padding: const EdgeInsets.all(16.0),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_auth.currentUser != null && _appUser != null)
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.onBackground.withOpacity(0.08),
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                child: Text(
-                  'Vai trò: ${_appUser!.role} - ${_appUser!.email}',
-                  style: TextStyle(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.onBackground.withOpacity(0.70),
-                  ),
+      body: LayoutBuilder(
+        builder: (context, constraints) {
+          final wide = constraints.maxWidth > 820;
+          final cardWidth = wide ? 480.0 : 420.0;
+
+          return Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: isDark
+                    ? [const Color(0xFF0F172A), const Color(0xFF1E3A8A)]
+                    : [const Color(0xFFE0F2FE), const Color(0xFFBFDBFE)],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ),
+            ),
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(maxWidth: cardWidth),
+                  child: _buildCard(context, wide, isDark),
                 ),
               ),
-            const SizedBox(height: 12),
-            Form(
-              key: _formKey,
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _buildCard(BuildContext context, bool wide, bool isDark) {
+    return Card(
+      elevation: 12,
+      shadowColor: Colors.black26,
+      surfaceTintColor: isDark ? Colors.blueGrey : Colors.white,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            // Header gọn
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(24, 16, 24, 14),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: isDark
+                      ? [const Color(0xFF1E293B), const Color(0xFF334155)]
+                      : [const Color(0xFF3B82F6), const Color(0xFF6366F1)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+              ),
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  TextFormField(
-                    controller: _emailCtrl,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                    ),
-                    decoration: InputDecoration(
-                      labelText: 'Email',
-                      labelStyle: TextStyle(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onBackground.withOpacity(0.70),
-                      ),
-                    ),
-                    validator: (v) => ViValidators.emailErrorVi(v ?? ''),
-                  ),
-                  const SizedBox(height: 12),
-                  TextFormField(
-                    controller: _passwordCtrl,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                    ),
-                    obscureText: true,
-                    decoration: InputDecoration(
-                      labelText: 'Mật khẩu',
-                      labelStyle: TextStyle(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onBackground.withOpacity(0.70),
-                      ),
-                    ),
-                    validator: (v) => (v == null || v.length < 6)
-                        ? 'Tối thiểu 6 ký tự'
-                        : null,
-                  ),
-                  const SizedBox(height: 16),
                   Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      TextButton(
-                        onPressed: _busy
-                            ? null
-                            : () => setState(() => _isLogin = !_isLogin),
+                      const Icon(Icons.contacts, color: Colors.white, size: 26),
+                      const SizedBox(width: 10),
+                      Expanded(
                         child: Text(
-                          _isLogin
-                              ? 'Tạo tài khoản'
-                              : 'Đã có tài khoản? Đăng nhập',
-                          style: const TextStyle(color: Colors.blue),
+                          'Danh Bạ',
+                          style: Theme.of(context).textTheme.headlineSmall
+                              ?.copyWith(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 20,
+                              ),
                         ),
                       ),
-                      ElevatedButton(
-                        onPressed: _busy ? null : _submit,
-                        child: Text(_isLogin ? 'Đăng nhập' : 'Đăng ký'),
+                      IconButton(
+                        tooltip: isDark ? 'Chế độ sáng' : 'Chế độ tối',
+                        icon: Icon(
+                          isDark ? Icons.light_mode : Icons.dark_mode,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        onPressed: () =>
+                            setState(() => ThemeController.instance.toggle()),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    _login ? 'Đăng nhập' : 'Tạo tài khoản',
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                      color: Colors.white70,
+                      fontSize: 12.5,
+                    ),
                   ),
                   const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : _signInWithGoogle,
-                          icon: const Icon(Icons.g_mobiledata),
-                          label: const Text('Đăng nhập Google'),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: OutlinedButton.icon(
-                          onPressed: _busy ? null : _startPhoneSignIn,
-                          icon: const Icon(Icons.sms),
-                          label: const Text('Đăng nhập bằng SMS'),
-                        ),
-                      ),
-                    ],
-                  ),
+                  _buildModeToggle(),
                 ],
               ),
             ),
-            if (_busy) ...[
-              const SizedBox(height: 12),
-              const Center(
-                child: SizedBox(
-                  width: 22,
-                  height: 22,
-                  child: CircularProgressIndicator(strokeWidth: 2),
+            // Content form
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 18),
+              child: Form(
+                key: _formKey,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _buildAuthMethodSelector(),
+                    const SizedBox(height: 12),
+
+                    if (_authMethod == 'email')
+                      ..._buildEmailForm()
+                    else
+                      ..._buildPhoneForm(),
+
+                    const SizedBox(height: 10),
+                    _buildDivider(),
+                    const SizedBox(height: 10),
+                    _buildOAuthButtons(),
+                    // Error
+                    if (_error != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 10),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: Colors.red.withOpacity(0.1),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: Colors.redAccent.withOpacity(0.5),
+                            ),
+                          ),
+                          padding: const EdgeInsets.all(8),
+                          child: Row(
+                            children: [
+                              Icon(
+                                Icons.error_outline,
+                                color: Colors.red.shade700,
+                                size: 18,
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(
+                                  _error!,
+                                  style: TextStyle(
+                                    color: Colors.red.shade800,
+                                    fontWeight: FontWeight.w500,
+                                    fontSize: 12,
+                                  ),
+                                ),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.close),
+                                iconSize: 16,
+                                color: Colors.red.shade700,
+                                padding: EdgeInsets.zero,
+                                constraints: const BoxConstraints(),
+                                onPressed: () => setState(() => _error = null),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                  ],
                 ),
               ),
-            ],
-            if (_error != null) ...[
-              const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: Colors.redAccent)),
-            ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  Widget _buildAuthMethodSelector() {
+    return Container(
+      padding: const EdgeInsets.all(3),
+      decoration: BoxDecoration(
+        color: Theme.of(context).colorScheme.surfaceVariant.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() {
+                _authMethod = 'email';
+                _otpSent = false;
+                _error = null;
+              }),
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _authMethod == 'email'
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.email_outlined,
+                      size: 18,
+                      color: _authMethod == 'email'
+                          ? Colors.white
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Email',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _authMethod == 'email'
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(width: 3),
+          Expanded(
+            child: InkWell(
+              onTap: () => setState(() {
+                _authMethod = 'phone';
+                _otpSent = false;
+                _error = null;
+              }),
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 10),
+                decoration: BoxDecoration(
+                  color: _authMethod == 'phone'
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.phone_android,
+                      size: 18,
+                      color: _authMethod == 'phone'
+                          ? Colors.white
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Số ĐT',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: _authMethod == 'phone'
+                            ? Colors.white
+                            : Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  List<Widget> _buildEmailForm() {
+    return [
+      if (!_login)
+        Column(
+          children: [
+            TextFormField(
+              controller: _fullName,
+              decoration: const InputDecoration(
+                labelText: 'Họ và tên',
+                prefixIcon: Icon(Icons.person_outline, size: 20),
+                contentPadding: EdgeInsets.symmetric(
+                  vertical: 12,
+                  horizontal: 14,
+                ),
+              ),
+              validator: (v) => _login || (v != null && v.trim().isNotEmpty)
+                  ? null
+                  : 'Nhập họ tên',
+            ),
+            const SizedBox(height: 10),
+          ],
+        ),
+      TextFormField(
+        controller: _email,
+        keyboardType: TextInputType.emailAddress,
+        autofillHints: const [AutofillHints.email],
+        decoration: const InputDecoration(
+          labelText: 'Email',
+          prefixIcon: Icon(Icons.alternate_email, size: 20),
+          contentPadding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        ),
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'Nhập email';
+          if (!_isValidEmail(v.trim())) return 'Email không hợp lệ';
+          return null;
+        },
+      ),
+      const SizedBox(height: 10),
+      TextFormField(
+        controller: _password,
+        obscureText: !_showPassword,
+        onChanged: _evaluatePassword,
+        autofillHints: const [AutofillHints.password],
+        decoration: InputDecoration(
+          labelText: 'Mật khẩu',
+          prefixIcon: const Icon(Icons.lock_outline, size: 20),
+          contentPadding: const EdgeInsets.symmetric(
+            vertical: 12,
+            horizontal: 14,
+          ),
+          suffixIcon: IconButton(
+            icon: Icon(
+              _showPassword ? Icons.visibility_off : Icons.visibility,
+              size: 20,
+            ),
+            onPressed: () => setState(() => _showPassword = !_showPassword),
+          ),
+        ),
+        validator: (v) {
+          if (v == null || v.isEmpty) return 'Nhập mật khẩu';
+          if (v.length < 6) return 'Ít nhất 6 ký tự';
+          return null;
+        },
+      ),
+      const SizedBox(height: 8),
+      _buildPasswordStrengthBar(),
+      const SizedBox(height: 8),
+      Row(
+        mainAxisAlignment: MainAxisAlignment.end,
+        children: [
+          TextButton(
+            onPressed: _busy ? null : _forgotPassword,
+            child: const Text('Quên mật khẩu?', style: TextStyle(fontSize: 13)),
+          ),
+        ],
+      ),
+      const SizedBox(height: 6),
+      SizedBox(
+        width: double.infinity,
+        child: ElevatedButton(
+          onPressed: _busy ? null : _submit,
+          style: ElevatedButton.styleFrom(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            elevation: 2,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
+          ),
+          child: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : Text(
+                  _login ? 'Đăng nhập' : 'Tạo tài khoản',
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _buildPhoneForm() {
+    return [
+      TextFormField(
+        controller: _phone,
+        keyboardType: TextInputType.phone,
+        enabled: !_otpSent,
+        decoration: const InputDecoration(
+          labelText: 'Số điện thoại',
+          prefixIcon: Icon(Icons.phone, size: 20),
+          hintText: '0901234567',
+          contentPadding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+        ),
+        validator: (v) {
+          if (v == null || v.trim().isEmpty) return 'Nhập số điện thoại';
+          final cleaned = v.replaceAll(RegExp(r'\s+'), '');
+          if (!RegExp(r'^(0|\+84)[0-9]{9}$').hasMatch(cleaned)) {
+            return 'Số điện thoại không hợp lệ';
+          }
+          return null;
+        },
+      ),
+      const SizedBox(height: 10),
+
+      if (_otpSent) ...[
+        TextFormField(
+          controller: _otp,
+          keyboardType: TextInputType.number,
+          maxLength: 6,
+          decoration: const InputDecoration(
+            labelText: 'Mã OTP',
+            prefixIcon: Icon(Icons.security, size: 20),
+            hintText: '123456',
+            contentPadding: EdgeInsets.symmetric(vertical: 12, horizontal: 14),
+          ),
+          validator: (v) {
+            if (v == null || v.trim().isEmpty) return 'Nhập mã OTP';
+            if (v.trim().length != 6) return 'OTP phải có 6 số';
+            return null;
+          },
+        ),
+        const SizedBox(height: 6),
+        TextButton.icon(
+          icon: const Icon(Icons.refresh, size: 18),
+          onPressed: _busy
+              ? null
+              : () => setState(() {
+                  _otpSent = false;
+                  _otp.clear();
+                }),
+          label: const Text('Gửi lại OTP', style: TextStyle(fontSize: 13)),
+        ),
+      ],
+
+      const SizedBox(height: 6),
+      ElevatedButton(
+        onPressed: _busy ? null : _submit,
+        style: ElevatedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: _busy
+            ? const SizedBox(
+                width: 18,
+                height: 18,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: Colors.white,
+                ),
+              )
+            : Text(
+                _otpSent ? 'Xác thực OTP' : 'Gửi mã OTP',
+                style: const TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+      ),
+    ];
+  }
+
+  Widget _buildModeToggle() {
+    return Container(
+      decoration: BoxDecoration(
+        color: Colors.white.withOpacity(0.15),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: InkWell(
+              onTap: _login ? null : () => setState(() => _login = true),
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: _login ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Center(
+                  child: Text(
+                    'Đăng nhập',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: _login ? Colors.blueGrey.shade800 : Colors.white70,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          Expanded(
+            child: InkWell(
+              onTap: !_login ? null : () => setState(() => _login = false),
+              borderRadius: BorderRadius.circular(12),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 200),
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                decoration: BoxDecoration(
+                  color: !_login ? Colors.white : Colors.transparent,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Center(
+                  child: Text(
+                    'Đăng ký',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: !_login
+                          ? Colors.blueGrey.shade800
+                          : Colors.white70,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPasswordStrengthBar() {
+    return Row(
+      children: [
+        Expanded(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 300),
+            height: 6,
+            decoration: BoxDecoration(
+              color: _passwordColor().withOpacity(0.2),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: FractionallySizedBox(
+              alignment: Alignment.centerLeft,
+              widthFactor: (_passwordScore + 1) / 5,
+              child: Container(
+                decoration: BoxDecoration(
+                  color: _passwordColor(),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: _passwordColor().withOpacity(0.15),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Text(
+            _passwordLabel(),
+            style: TextStyle(
+              fontSize: 9.5,
+              fontWeight: FontWeight.w600,
+              color: _passwordColor(),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDivider() {
+    return Row(
+      children: [
+        const Expanded(child: Divider(thickness: 1, endIndent: 10)),
+        Text(
+          'HOẶC',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(fontSize: 11),
+        ),
+        const Expanded(child: Divider(thickness: 1, indent: 10)),
+      ],
+    );
+  }
+
+  Widget _buildOAuthButtons() {
+    return SizedBox(
+      width: double.infinity,
+      child: OutlinedButton(
+        onPressed: _busy ? null : () => _oauthSignIn('google'),
+        style: OutlinedButton.styleFrom(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+          ),
+        ),
+        child: Row(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              Icons.g_mobiledata_rounded,
+              size: 24,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+            const SizedBox(width: 8),
+            const Text(
+              'Tiếp tục với Google',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _oauthSignIn(String provider) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final supabase = Supabase.instance.client;
+      await supabase.auth.signInWithOAuth(
+        OAuthProvider.values.firstWhere((p) => p.name == provider),
+        redirectTo: kIsWeb ? Uri.base.toString() : null,
+      );
+    } on AuthException catch (e) {
+      setState(() => _error = e.message);
+    } catch (e) {
+      setState(() => _error = 'OAuth lỗi: $e');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 }

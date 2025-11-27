@@ -1,10 +1,6 @@
-import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:url_launcher/url_launcher.dart';
-import '../Services/firebase_auth_service_stub.dart'
-    if (dart.library.io) '../Services/firebase_auth_service.dart';
-import 'them_lien_he.dart';
+import 'package:danhba/features/contacts/presentation/contact_form_page.dart';
 
 class BanPhimPage extends StatefulWidget {
   const BanPhimPage({super.key});
@@ -15,8 +11,7 @@ class BanPhimPage extends StatefulWidget {
 
 class _BanPhimPageState extends State<BanPhimPage> {
   String enteredNumber = '';
-  FirebaseFirestore? _firestore; // chỉ khởi tạo ngoài Web
-  final FirebaseAuthService _auth = FirebaseAuthService();
+  // Firebase removed
   final List<String> _keys = const [
     '1',
     '2',
@@ -35,14 +30,6 @@ class _BanPhimPageState extends State<BanPhimPage> {
   @override
   void initState() {
     super.initState();
-    if (!kIsWeb) {
-      _firestore = FirebaseFirestore.instance;
-      _auth.authStateChanges.listen((user) {
-        if (user == null) {
-          // User logged out or not logged in
-        }
-      });
-    }
   }
 
   void onNumberPressed(String number) {
@@ -61,15 +48,6 @@ class _BanPhimPageState extends State<BanPhimPage> {
 
   Future<void> onCallPressed() async {
     if (enteredNumber.isNotEmpty) {
-      if (kIsWeb) {
-        // Web không thể mở app gọi điện qua url scheme theo cách native.
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Gọi điện không hỗ trợ trên Web')),
-          );
-        }
-        return;
-      }
       final Uri url = Uri(scheme: 'tel', path: enteredNumber);
       if (await canLaunchUrl(url)) {
         await launchUrl(url, mode: LaunchMode.externalApplication);
@@ -93,37 +71,7 @@ class _BanPhimPageState extends State<BanPhimPage> {
     if (enteredNumber.isEmpty) return;
 
     try {
-      if (kIsWeb) {
-        // Nếu Web chưa cấu hình Firebase đúng cách, tránh gọi Firestore để khỏi crash.
-        // Bạn có thể bật nhánh này sau khi thêm firebase_options.dart và gọi initializeApp(options:...).
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Chưa cấu hình Firebase Web')),
-          );
-        }
-        return;
-      }
-      var user = _auth.currentUser;
-      if (user == null) {
-        user = await _auth.signInAnonymously();
-        if (user == null) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text('Không thể đăng nhập để lưu liên lạc.'),
-              ),
-            );
-          }
-          return;
-        }
-      }
-
-      await _firestore!.collection('contacts').add({
-        'userId': user.uid,
-        'phoneNumber': enteredNumber,
-        'createdAt': FieldValue.serverTimestamp(),
-      });
-
+      // Lưu nội bộ tạm thời (không cloud)
       setState(() {
         enteredNumber = '';
       });
@@ -137,7 +85,7 @@ class _BanPhimPageState extends State<BanPhimPage> {
       if (mounted) {
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Lỗi khi lưu: $e')));
+        ).showSnackBar(SnackBar(content: Text('Lỗi khi lưu số: $e')));
       }
     }
   }
@@ -191,7 +139,8 @@ class _BanPhimPageState extends State<BanPhimPage> {
                 final added = await Navigator.push<bool>(
                   context,
                   MaterialPageRoute(
-                    builder: (_) => ThemLienHePage(initialPhone: enteredNumber),
+                    builder: (_) =>
+                        ContactFormPage(initialPhone: enteredNumber),
                   ),
                 );
                 if (!context.mounted) return;

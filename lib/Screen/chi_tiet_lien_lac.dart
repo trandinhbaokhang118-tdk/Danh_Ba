@@ -1,95 +1,147 @@
+import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
-import '../Models/contact.dart';
-import '../Services/contact_service_factory.dart';
-import '../Services/firestore_list_contact_service.dart';
-import 'danh_sach_lien_lac.dart';
-import '../Reuse/validators.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:danhba/features/contacts/data/supabase_contact_repository.dart';
+import 'package:danhba/features/contacts/domain/contact_entity.dart';
 
+// ChiTietLienLac (modern) sử dụng ContactEntity từ Supabase thay vì model cũ
 class ChiTietLienLac extends StatefulWidget {
-  final Contact contact;
+  final ContactEntity contact;
   const ChiTietLienLac({super.key, required this.contact});
-
   @override
   State<ChiTietLienLac> createState() => _ChiTietLienLacState();
 }
 
 class _ChiTietLienLacState extends State<ChiTietLienLac> {
-  late Contact _contact;
-  final _service = getContactService();
+  late ContactEntity _contact;
+  late final SupabaseContactRepository _repo;
   bool _editing = false;
-  late final TextEditingController _nameCtrl;
-  late final TextEditingController _phoneCtrl;
-  late final TextEditingController _noteCtrl;
-  String? _lastListName; // tên danh sách vừa chọn gần nhất
+  bool _saving = false;
+  final _nameCtrl = TextEditingController();
+  final _phoneCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
+  final _noteCtrl = TextEditingController();
+  RealtimeChannel? _channel; // realtime single record subscription
 
   @override
   void initState() {
     super.initState();
     _contact = widget.contact;
-    _nameCtrl = TextEditingController(text: _contact.name);
-    _phoneCtrl = TextEditingController(text: _contact.phone);
-    _noteCtrl = TextEditingController(text: _contact.note);
+    _repo = SupabaseContactRepository(Supabase.instance.client);
+    _syncControllers();
+    _subscribeRealtime();
+  }
+
+  void _syncControllers() {
+    _nameCtrl.text = _contact.name;
+    _phoneCtrl.text = _contact.phone ?? '';
+    _emailCtrl.text = _contact.email ?? '';
+    _noteCtrl.text = _contact.note ?? '';
+  }
+
+  void _subscribeRealtime() {
+    final client = Supabase.instance.client;
+    _channel = client.channel('public:contacts:detail-${_contact.id}')
+      ..onPostgresChanges(
+        event: PostgresChangeEvent.update,
+        schema: 'public',
+        table: 'contacts',
+        filter: PostgresChangeFilter(
+          type: PostgresChangeFilterType.eq,
+          column: 'id',
+          value: _contact.id,
+        ),
+        callback: (payload) {
+          final entity = SupabaseContactRepository.fromMap(payload.newRecord);
+          if (!mounted) return;
+          setState(() {
+            _contact = entity;
+            if (!_editing) _syncControllers();
+          });
+        },
+      )
+      ..subscribe();
   }
 
   @override
   void dispose() {
     _nameCtrl.dispose();
     _phoneCtrl.dispose();
+    _emailCtrl.dispose();
     _noteCtrl.dispose();
+    _channel?.unsubscribe();
     super.dispose();
   }
 
-  Future<void> _saveEdits() async {
-    final phoneErr = ViValidators.phoneErrorVi(_phoneCtrl.text);
-    if (phoneErr != null) {
+  Future<void> _save() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      final updated = _contact.copyWith(
+        name: _nameCtrl.text.trim(),
+        phone: _phoneCtrl.text.trim().isEmpty ? null : _phoneCtrl.text.trim(),
+        email: _emailCtrl.text.trim().isEmpty ? null : _emailCtrl.text.trim(),
+        note: _noteCtrl.text.trim().isEmpty ? null : _noteCtrl.text.trim(),
+        updatedAt: DateTime.now().toUtc(),
+      );
+      final saved = await _repo.update(updated);
+      if (!mounted) return;
+      setState(() {
+        _contact = saved;
+        _editing = false;
+      });
+    } catch (e) {
+      if (!mounted) return;
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(phoneErr)));
-      return;
+      ).showSnackBar(SnackBar(content: Text('Lỗi lưu: $e')));
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
-    final updated = _contact.copyWith(
-      name: _nameCtrl.text.trim(),
-      phone: _phoneCtrl.text.trim(),
-      note: _noteCtrl.text.trim(),
-    );
-    await _service.updateContact(updated);
-    if (!mounted) return;
-    setState(() {
-      _contact = updated;
-      _editing = false;
-    });
   }
 
   Future<void> _call() async {
-    final uri = Uri(scheme: 'tel', path: _contact.phone);
+    final phone = _contact.phone;
+    if (phone == null || phone.isEmpty) return;
+    final uri = Uri(scheme: 'tel', path: phone);
     await launchUrl(uri);
   }
 
   Future<void> _sms() async {
-    final uri = Uri(scheme: 'sms', path: _contact.phone);
+    final phone = _contact.phone;
+    if (phone == null || phone.isEmpty) return;
+    final uri = Uri(scheme: 'sms', path: phone);
     await launchUrl(uri);
   }
 
-  Future<void> _video() async {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Tính năng video sẽ cập nhật sau')),
-    );
+  Future<void> _email() async {
+    final email = _contact.email;
+    if (email == null || email.isEmpty) return;
+    final uri = Uri(scheme: 'mailto', path: email);
+    await launchUrl(uri);
+  }
+
+  Future<void> _share() async {
+    final buffer = StringBuffer()
+      ..writeln(_contact.name)
+      ..writeln(_contact.phone ?? '')
+      ..writeln(_contact.email ?? '')
+      ..writeln(_contact.note ?? '');
+    await Share.share(buffer.toString().trim(), subject: 'Chia sẻ liên hệ');
   }
 
   Future<void> _delete() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (_) => AlertDialog(
-        title: const Text('Xoá liên hệ', style: TextStyle(color: Colors.black)),
-        content: const Text(
-          'Bạn có chắc muốn xoá liên hệ này?',
-          style: TextStyle(color: Colors.black),
-        ),
+        title: const Text('Xoá liên hệ'),
+        content: Text('Bạn có chắc muốn xoá "${_contact.name}"?'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(context, false),
-            child: const Text('Huỷ', style: TextStyle(color: Colors.black)),
+            child: const Text('Huỷ'),
           ),
           TextButton(
             onPressed: () => Navigator.pop(context, true),
@@ -99,289 +151,370 @@ class _ChiTietLienLacState extends State<ChiTietLienLac> {
       ),
     );
     if (ok == true) {
-      await _service.deleteContact(_contact.id);
-      if (mounted) Navigator.pop(context);
+      await _repo.markDeleted(_contact.id);
+      if (mounted) Navigator.pop(context, _contact.copyWith(deleted: true));
     }
   }
 
   Future<void> _toggleFavorite() async {
-    final updated = _contact.copyWith(isFavorite: !_contact.isFavorite);
-    await _service.updateFavorite(updated);
-    if (!mounted) return;
-    setState(() => _contact = updated);
+    await _repo.toggleFavorite(_contact.id, !_contact.favorite);
+    setState(() => _contact = _contact.copyWith(favorite: !_contact.favorite));
   }
 
   Future<void> _toggleEmergency() async {
-    final updated = _contact.copyWith(isEmergency: !_contact.isEmergency);
-    await _service.updateContact(updated);
-    if (!mounted) return;
-    setState(() => _contact = updated);
+    await _repo.toggleEmergency(_contact.id, !_contact.emergency);
+    setState(
+      () => _contact = _contact.copyWith(emergency: !_contact.emergency),
+    );
   }
 
   Future<void> _toggleBlocked() async {
-    final updated = _contact.copyWith(isBlocked: !_contact.isBlocked);
-    await _service.updateContact(updated);
-    if (!mounted) return;
-    setState(() => _contact = updated);
-  }
-
-  Future<void> _addToList() async {
-    if (_service is! FirestoreListContactService) return;
-    final svc = _service;
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => DanhSachLienLacScreen(
-          onSelect: (list) async {
-            await svc.addContactToList(_contact, list.id);
-            if (mounted) Navigator.pop(context);
-            if (mounted) {
-              setState(() => _lastListName = list.name);
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text('Đã thêm vào danh sách: ${list.name}'),
-                  duration: const Duration(seconds: 2),
-                ),
-              );
-            }
-          },
-        ),
-      ),
-    );
+    await _repo.toggleBlocked(_contact.id, !_contact.blocked);
+    setState(() => _contact = _contact.copyWith(blocked: !_contact.blocked));
   }
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
         title: const Text('Chi tiết'),
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
-          onPressed: () => Navigator.pop(context),
+          onPressed: () => Navigator.pop(context, _contact),
         ),
         actions: [
           IconButton(
+            tooltip: _editing ? 'Lưu' : 'Sửa',
             icon: Icon(_editing ? Icons.check : Icons.edit),
             onPressed: () async {
               if (_editing) {
-                await _saveEdits();
+                await _save();
               } else {
                 setState(() => _editing = true);
               }
             },
           ),
+          IconButton(
+            tooltip: 'Xoá',
+            icon: const Icon(Icons.delete),
+            onPressed: _delete,
+          ),
         ],
       ),
-      // background from theme
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            if (_lastListName != null)
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  vertical: 6,
-                  horizontal: 12,
-                ),
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.primary.withOpacity(0.10),
-                  borderRadius: BorderRadius.circular(8),
-                  border: Border.all(
-                    color: Theme.of(
-                      context,
-                    ).colorScheme.primary.withOpacity(0.35),
-                  ),
-                ),
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.playlist_add_check,
-                      size: 18,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Danh sách: $_lastListName',
-                        style: TextStyle(
-                          fontWeight: FontWeight.w600,
-                          color: Theme.of(context).colorScheme.onBackground,
-                        ),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                    GestureDetector(
-                      onTap: () => setState(() => _lastListName = null),
-                      child: Icon(
-                        Icons.close,
-                        size: 18,
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onBackground.withOpacity(0.6),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            // Avatar
-            CircleAvatar(
-              radius: 48,
-              backgroundColor: Theme.of(
-                context,
-              ).colorScheme.primaryContainer.withOpacity(0.25),
-              child: Text(
-                _contact.name.isNotEmpty ? _contact.name[0].toUpperCase() : '?',
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.onPrimaryContainer,
-                  fontSize: 32,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-            ),
-            const SizedBox(height: 12),
-            // Tên liên lạc dòng đầu
-            _editing
-                ? TextField(
-                    controller: _nameCtrl,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                      fontSize: 22,
-                      fontWeight: FontWeight.bold,
-                    ),
-                    decoration: InputDecoration(
-                      hintText: 'Tên',
-                      hintStyle: TextStyle(
-                        color: Theme.of(
-                          context,
-                        ).colorScheme.onBackground.withOpacity(0.50),
-                      ),
-                    ),
-                  )
-                : Text(
-                    _contact.name,
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                      fontSize: 24,
-                      fontWeight: FontWeight.bold,
-                    ),
-                  ),
-            const SizedBox(height: 16),
-            // Hàng icon: gọi, nhắn, video, xoá
-            Row(
-              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 12, 20, 32),
+        children: [
+          Center(
+            child: Stack(
+              clipBehavior: Clip.none,
               children: [
-                _ActionIcon(icon: Icons.call, label: 'Gọi', onTap: _call),
-                _ActionIcon(icon: Icons.sms, label: 'Nhắn', onTap: _sms),
-                _ActionIcon(
-                  icon: Icons.videocam,
-                  label: 'Gọi video',
-                  onTap: _video,
+                Hero(
+                  tag: 'avatar-${_contact.id}',
+                  child: CircleAvatar(
+                    radius: 58,
+                    backgroundColor: theme.colorScheme.primaryContainer,
+                    backgroundImage: _contact.avatarUrl != null
+                        ? NetworkImage(_contact.avatarUrl!)
+                        : null,
+                    child: _contact.avatarUrl == null
+                        ? Text(
+                            _contact.name.isNotEmpty
+                                ? _contact.name[0].toUpperCase()
+                                : '?',
+                            style: const TextStyle(
+                              fontSize: 38,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          )
+                        : null,
+                  ),
                 ),
-                _ActionIcon(
-                  icon: Icons.delete,
-                  label: 'Xoá',
-                  onTap: _delete,
-                  color: Colors.redAccent,
+                Positioned(
+                  bottom: -4,
+                  right: -4,
+                  child: _BadgeRow(contact: _contact),
                 ),
               ],
             ),
-            const SizedBox(height: 20),
-            // Số điện thoại
-            Text(
-              'Số điện thoại',
-              style: TextStyle(
-                color: Theme.of(
-                  context,
-                ).colorScheme.onBackground.withOpacity(0.70),
-              ),
-            ),
-            _editing
-                ? TextField(
-                    controller: _phoneCtrl,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                    ),
-                  )
-                : Text(
-                    _contact.phone,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontSize: 16,
+          ),
+          const SizedBox(height: 16),
+          _editing
+              ? TextField(
+                  controller: _nameCtrl,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    fontSize: 24,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  decoration: const InputDecoration(
+                    border: InputBorder.none,
+                    hintText: 'Tên',
+                  ),
+                )
+              : Center(
+                  child: Text(
+                    _contact.name,
+                    style: const TextStyle(
+                      fontSize: 26,
+                      fontWeight: FontWeight.bold,
                     ),
                   ),
-            const SizedBox(height: 12),
-            // Ghi chú
-            Text(
-              'Ghi chú',
-              style: TextStyle(
-                color: Theme.of(
-                  context,
-                ).colorScheme.onBackground.withOpacity(0.70),
+                ),
+          const SizedBox(height: 12),
+          _buildPrimaryActions(theme),
+          const SizedBox(height: 24),
+          _buildInfoSection(theme),
+          const SizedBox(height: 24),
+          _buildFlags(theme),
+          const SizedBox(height: 28),
+          if (_editing)
+            ElevatedButton.icon(
+              onPressed: _saving ? null : _save,
+              icon: _saving
+                  ? const SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.save),
+              label: const Text('Lưu thay đổi'),
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 14),
               ),
             ),
-            _editing
-                ? TextField(
-                    controller: _noteCtrl,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                    ),
-                    maxLines: 3,
-                  )
-                : Text(
-                    _contact.note.isEmpty ? '(Trống)' : _contact.note,
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.onBackground,
-                      fontSize: 16,
+        ],
+      ),
+    );
+  }
+
+  Widget _buildPrimaryActions(ThemeData theme) {
+    final actions = <_QuickAction>[
+      _QuickAction(
+        icon: Icons.call,
+        label: 'Gọi',
+        onTap: _call,
+        enabled: _contact.phone != null,
+      ),
+      _QuickAction(
+        icon: Icons.sms,
+        label: 'Nhắn',
+        onTap: _sms,
+        enabled: _contact.phone != null,
+      ),
+      _QuickAction(
+        icon: Icons.email,
+        label: 'Email',
+        onTap: _email,
+        enabled: _contact.email != null,
+      ),
+      _QuickAction(
+        icon: Icons.share,
+        label: 'Chia sẻ',
+        onTap: _share,
+        enabled: true,
+      ),
+    ];
+    return Wrap(
+      alignment: WrapAlignment.center,
+      spacing: 18,
+      runSpacing: 12,
+      children: [
+        for (final a in actions)
+          Opacity(
+            opacity: a.enabled ? 1 : 0.35,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Material(
+                  shape: const CircleBorder(),
+                  color: theme.colorScheme.primary.withOpacity(0.10),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: a.enabled ? a.onTap : null,
+                    child: SizedBox(
+                      width: 56,
+                      height: 56,
+                      child: Icon(a.icon, color: theme.colorScheme.primary),
                     ),
                   ),
-            const SizedBox(height: 24),
-            // Hành động phụ
-            _SecondaryAction(
-              icon: Icons.send,
-              text: 'Gửi tin nhắn',
-              onTap: _sms,
-              textColor: Theme.of(context).colorScheme.primary,
+                ),
+                const SizedBox(height: 6),
+                Text(a.label, style: theme.textTheme.labelMedium),
+              ],
             ),
-            _SecondaryAction(
-              icon: Icons.share,
-              text: 'Chia sẻ liên hệ',
-              onTap: () {
-                ScaffoldMessenger.of(context).showSnackBar(
-                  const SnackBar(content: Text('Đang chia sẻ...')),
-                );
-              },
-              textColor: Theme.of(context).colorScheme.primary,
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInfoSection(ThemeData theme) {
+    Widget buildEditableField({
+      required String label,
+      required TextEditingController ctrl,
+      int maxLines = 1,
+    }) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: theme.colorScheme.primary,
             ),
-            _SecondaryAction(
-              icon: _contact.isFavorite ? Icons.star : Icons.star_border,
-              text: _contact.isFavorite ? 'Bỏ ưa thích' : 'Thêm vào ưa thích',
-              onTap: _toggleFavorite,
-              textColor: Theme.of(context).colorScheme.primary,
-            ),
-            _SecondaryAction(
-              icon: Icons.warning_amber,
-              text: _contact.isEmergency
-                  ? 'Bỏ liên hệ khẩn cấp'
-                  : 'Liên hệ khẩn cấp',
-              onTap: _toggleEmergency,
-              textColor: Theme.of(context).colorScheme.primary,
-            ),
-            _SecondaryAction(
-              icon: Icons.block,
-              text: _contact.isBlocked ? 'Bỏ chặn người gọi' : 'Chặn người gọi',
-              onTap: _toggleBlocked,
-              textColor: Colors.red,
-            ),
-            _SecondaryAction(
-              icon: Icons.playlist_add,
-              text: 'Thêm vào danh sách',
-              onTap: _addToList,
-              textColor: Theme.of(context).colorScheme.primary,
+          ),
+          const SizedBox(height: 4),
+          _editing
+              ? TextField(
+                  controller: ctrl,
+                  maxLines: maxLines,
+                  decoration: const InputDecoration(
+                    filled: true,
+                    fillColor: Colors.transparent,
+                    border: OutlineInputBorder(),
+                  ),
+                )
+              : Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: theme.dividerColor.withOpacity(0.18),
+                    ),
+                  ),
+                  child: Text(
+                    ctrl.text.isEmpty ? '(Trống)' : ctrl.text,
+                    style: theme.textTheme.bodyMedium,
+                  ),
+                ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        buildEditableField(label: 'Số điện thoại', ctrl: _phoneCtrl),
+        const SizedBox(height: 16),
+        buildEditableField(label: 'Email', ctrl: _emailCtrl),
+        const SizedBox(height: 16),
+        buildEditableField(label: 'Ghi chú', ctrl: _noteCtrl, maxLines: 3),
+      ],
+    );
+  }
+
+  Widget _buildFlags(ThemeData theme) {
+    final chips = <Widget>[
+      _StatusChip(
+        active: _contact.favorite,
+        color: Colors.amber,
+        icon: _contact.favorite ? Icons.star : Icons.star_border,
+        label: _contact.favorite ? 'Ưa thích' : 'Thêm ưa thích',
+        onTap: _toggleFavorite,
+      ),
+      _StatusChip(
+        active: _contact.emergency,
+        color: Colors.orange,
+        icon: Icons.warning_amber,
+        label: _contact.emergency ? 'Bỏ khẩn cấp' : 'Khẩn cấp',
+        onTap: _toggleEmergency,
+      ),
+      _StatusChip(
+        active: _contact.blocked,
+        color: Colors.red,
+        icon: Icons.block,
+        label: _contact.blocked ? 'Bỏ chặn' : 'Chặn',
+        onTap: _toggleBlocked,
+      ),
+    ];
+    return Wrap(spacing: 10, runSpacing: 10, children: chips);
+  }
+}
+
+class _QuickAction {
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  final bool enabled;
+  _QuickAction({
+    required this.icon,
+    required this.label,
+    required this.onTap,
+    required this.enabled,
+  });
+}
+
+class _BadgeRow extends StatelessWidget {
+  final ContactEntity contact;
+  const _BadgeRow({required this.contact});
+  @override
+  Widget build(BuildContext context) {
+    final items = <Widget>[
+      if (contact.favorite) _mini('★', Colors.amber),
+      if (contact.emergency) _mini('KHẨN', Colors.orange),
+      if (contact.blocked) _mini('CHẶN', Colors.redAccent),
+    ];
+    if (items.isEmpty) return const SizedBox.shrink();
+    return Row(children: items);
+  }
+
+  Widget _mini(String text, Color color) => Container(
+    margin: const EdgeInsets.only(left: 4),
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+    decoration: BoxDecoration(
+      color: color.withOpacity(0.14),
+      borderRadius: BorderRadius.circular(14),
+      border: Border.all(color: color.withOpacity(0.45)),
+    ),
+    child: Text(
+      text,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: color,
+        letterSpacing: 0.5,
+      ),
+    ),
+  );
+}
+
+class _StatusChip extends StatelessWidget {
+  final bool active;
+  final Color color;
+  final IconData icon;
+  final String label;
+  final VoidCallback onTap;
+  const _StatusChip({
+    required this.active,
+    required this.color,
+    required this.icon,
+    required this.label,
+    required this.onTap,
+  });
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(22),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: active ? color.withOpacity(0.18) : color.withOpacity(0.10),
+          borderRadius: BorderRadius.circular(22),
+          border: Border.all(color: color.withOpacity(active ? 0.8 : 0.4)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 6),
+            Text(
+              label,
+              style: TextStyle(color: color, fontWeight: FontWeight.w600),
             ),
           ],
         ),
@@ -390,69 +523,4 @@ class _ChiTietLienLacState extends State<ChiTietLienLac> {
   }
 }
 
-class _ActionIcon extends StatelessWidget {
-  final IconData icon;
-  final String label;
-  final VoidCallback onTap;
-  final Color? color;
-  const _ActionIcon({
-    required this.icon,
-    required this.label,
-    required this.onTap,
-    this.color,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      children: [
-        InkWell(
-          onTap: onTap,
-          child: CircleAvatar(
-            radius: 24,
-            backgroundColor: (color ?? Colors.blue).withValues(alpha: 0.2),
-            child: Icon(icon, color: color ?? Colors.blue),
-          ),
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          style: const TextStyle(color: Colors.white70, fontSize: 12),
-        ),
-      ],
-    );
-  }
-}
-
-class _SecondaryAction extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  final VoidCallback onTap;
-  final Color? textColor;
-  const _SecondaryAction({
-    required this.icon,
-    required this.text,
-    required this.onTap,
-    this.textColor,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      leading: Icon(
-        icon,
-        color: Theme.of(context).colorScheme.onBackground.withOpacity(0.70),
-      ),
-      title: Text(
-        text,
-        style: TextStyle(
-          color: textColor ?? Theme.of(context).colorScheme.onBackground,
-        ),
-      ),
-      onTap: onTap,
-      tileColor: Theme.of(context).colorScheme.onBackground.withOpacity(0.05),
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-    );
-  }
-}
+// Legacy helper widgets removed (_ActionIcon/_SecondaryAction) – replaced by quick actions & chips.

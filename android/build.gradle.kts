@@ -4,9 +4,10 @@ buildscript {
         mavenCentral() // Maven Central
     }
     dependencies {
-        classpath("com.android.tools.build:gradle:8.0.2") // Gradle Plugin
-        classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:1.8.10") // Kotlin Plugin
-        classpath("com.google.gms:google-services:4.3.15") // Google Services Plugin
+    // Align Android Gradle Plugin with settings.gradle.kts (supports JDK 21)
+    classpath("com.android.tools.build:gradle:8.7.3")
+    // Align Kotlin Gradle plugin with settings.gradle.kts (jvmTarget 21 support)
+    classpath("org.jetbrains.kotlin:kotlin-gradle-plugin:2.1.0")
     }
 }
 
